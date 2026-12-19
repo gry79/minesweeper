@@ -1,0 +1,58 @@
+# Leaderboard-API (PHP + SQLite)
+
+Globale Rangliste für Minesweeper – „Modern Edition“.
+Die API verifiziert Siege per **Replay-Verifikation**: Der Client mitschicken
+eine vollständige Zugfolge (`seed` + Aktionen), die der Server bit-identisch
+nachspielt (`sim.php` spiegelt `game.js`, inkl. mulberry32-PRNG). Nur wer das
+Brett wirklich regelfüchtig gewinnt, landet in der Tabelle – gefälschte
+Requests (curl, DevTools, signierte Secrets) bringen nichts.
+
+## Endpunkte
+
+| Methode | Aufruf | Zweck |
+|---|---|---|
+| GET | `leaderboard.php?action=seed&difficulty=X` | vergibt einmalig nutzbaren Seed (TTL 3 h) |
+| GET | `leaderboard.php?action=top[&difficulty=X]` | Bestenliste(n), Top 10 je Stufe |
+| POST | `leaderboard.php?action=submit` | JSON-Body `{difficulty, seed, name, time_ms, actions}` → verifiziert & speichert |
+
+`actions` = Array von `[zellIndex, 'r'|'f'|'c', msSeitBrettstart]`.
+
+## Deployment
+
+1. Projekt (inkl. `api/`) auf den Server kopieren; `index.html` bleibt an der
+   Stelle, von der aus die Seite ausgeliefert wird – `API_URL` in `game.js`
+   ist relativ (`api/leaderboard.php`).
+2. Voraussetzungen: PHP ≥ 7.4 mit `pdo_sqlite`, JSON-Extension (Standard).
+3. `api/data/` muss für den Webserver-Prozess beschreibbar sein
+   (SQLite legt die DB beim ersten Request an).
+4. **Apache:** `.htaccess` in `api/data/` blockiert den DB-Download (mitgeliefert).
+   **nginx:** zusätzlich absichern, z. B.
+   `location ~ ^/api/data/ { deny all; }`
+5. HTTPS empfehlen (damit Zugfolgen/Seeds nicht mitgelesen werden können).
+6. Feinjustierung der Schutzschrauben: Konstanten am Anfang von
+   `leaderboard.php` (`LB_RATE_MAX_PER_HOUR`, `LB_RATE_MIN_GAP`,
+   `LB_MIN_TIME_MS`, `LB_TIME_TOLERANCE_MS`, `LB_ALLOWED_ORIGINS` …).
+
+## Schutzschichten gegen Missbrauch
+
+- Serververgabe + Einmal-Seed mit TTL (keine Seed-Farmerei, keine Wiederverwendung)
+- Replay-Nachsimulation: Sieg muss nachweisbar sein (inkl. Chord-/Flag-Regeln)
+- Zeit-Plausibilität: `time_ms` vs. Aktions-Zeitstempel (Toleranz), Stufen-Bodenwerte
+- Mindestabstand zwischen Aktionen (Timestamp-Kompression entwertet)
+- Rate-Limit pro IP (Submits/Stunde + Mindestabstand), opportunistisches Pruning
+- `UNIQUE`-Hash je Replay (Duplikat-Sperre), Prepared Statements, Namens-Sanitizing
+- Same-Origin-CORS; Fremde-Origin nur über `LB_ALLOWED_ORIGINS`
+
+## Bekannte Grenze
+
+Ein Bot, der Bretter *echt* lösen kann, bleibt möglich (wie in jedem Online-Minesweeper
+mit Replay-Verifikation). Rate-Limits + Zeitböden machen ihn unattraktiv; ganz dicht
+wäre nur ein server-autoritatives Spiel (Server owns den Zustand).
+
+## Tests (lokal, ohne Server)
+
+```bash
+php -l api/sim.php && php -l api/leaderboard.php
+php api/sim.php hash 42 40 9 9 10     # Board-Hash (Cross-Check gegen game.js)
+php -S 127.0.0.1:8080 -t .            # API + Seite lokal testen
+```

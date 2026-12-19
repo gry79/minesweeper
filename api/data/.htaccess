@@ -1,0 +1,3 @@
+# SQLite-Datenbank liegt unterhalb des Webroots-Pfads: Zugriff per URL blockieren.
+Require all denied
+Deny from all

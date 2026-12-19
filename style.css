@@ -660,3 +660,29 @@ kbd {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- Rangliste / API-Zustände ---------- */
+
+.board.waiting {
+  opacity: 0.55;
+  filter: saturate(0.6);
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+.lb-status {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.9rem;
+  padding: 6px 2px;
+}
+
+.score-col .empty.error {
+  color: #fda4af;
+}
+
+.score-form button:disabled {
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}

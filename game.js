@@ -13,9 +13,8 @@
     expert:       { label: 'Experte',         cols: 30, rows: 16, mines: 99, maxCell: 30 },
   };
 
-  const HS_KEY = 'minesweeper-highscores-v1';
+  const API_URL = 'api/leaderboard.php'; // relativer Pfad; anpassen falls API woanders liegt
   const PREF_KEY = 'minesweeper-prefs-v1';
-  const MAX_SCORES = 5;
   const LONG_PRESS_MS = 400;
   const LONG_PRESS_MOVE = 12; // px Toleranz für Long-Press
 
@@ -55,6 +54,15 @@
   let elapsedMs = 0;
   let explodedIdx = null;
   let pendingWinSec = null;
+
+  // Rangliste / Replay-Verifikation
+  let boardReady = false;     // Brett spielbar (Seed geladen oder API offline)
+  let currentSeed = null;     // Seed, den der Server für diese Runde vergibt
+  let rng = null;             // gesoadetes PRNG für die Minen-Platzierung
+  let actions = [];           // aufgezeichnete Zugfolge [idx, art, ms]
+  let gameStartTs = 0;        // performance.now() beim Freischalten des Bretts
+  let gameSeed = null;        // Snapshot des beim ersten Klick genutzten Seeds
+  let finalTimeMs = 0;        // Endzeit bei Sieg (für die Einreichung)
 
   // Touch-Bedienung
   let longPressTimer = null;
@@ -108,7 +116,18 @@
     }
   }
 
-  function newGame() {
+  async function fetchSeed() {
+    try {
+      const res = await fetch(`${API_URL}?action=seed&difficulty=${encodeURIComponent(diff)}`);
+      const data = await res.json();
+      if (res.ok && data && Number.isInteger(data.seed)) return data.seed;
+    } catch {
+      /* API offline – Runde läuft ohne verifizierbaren Seed */
+    }
+    return null;
+  }
+
+  async function newGame() {
     cfg = DIFFICULTIES[diff];
     started = false;
     over = false;
@@ -118,29 +137,83 @@
     explodedIdx = null;
     stopTimer();
     elapsedMs = 0;
+    actions = [];
+    gameSeed = null;
+    finalTimeMs = 0;
+    boardReady = false;
     timerEl.textContent = '00:00';
     faceBtn.textContent = '🙂';
     boardWrap.classList.remove('shake');
     buildBoard();
     updateMineCounter();
     applyCellSize();
-    renderBest();
+    boardEl.classList.add('waiting');
+
+    currentSeed = await fetchSeed();
+    rng = currentSeed != null ? mulberry32(currentSeed) : null;
+
+    boardReady = true;
+    boardEl.classList.remove('waiting');
+    gameStartTs = performance.now();
+    refreshBest();
   }
 
   /* ---------- Minen & Flood-Fill ---------- */
 
-  function placeMines(safeIdx) {
+  /** mulberry32 – bit-identisch zur PHP-Implementierung in api/sim.php */
+  function mulberry32(seed) {
+    let a = seed | 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /**
+   * Minen-Set rein berechnet (ohne DOM, ohne Global-State) –
+   * Grundlage für den Cross-Check JS ↔ PHP und die Replay-Verifikation.
+   */
+  function computeMineSet(seed, firstClick, cols, rows, mines) {
+    const total = cols * rows;
+    const neighborsOf = (i) => {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      const out = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) out.push(nr * cols + nc);
+        }
+      }
+      return out;
+    };
+
     // First-Click-Safety: Klickfeld + Umfeld (3×3) bleiben frei
-    const safe = new Set([safeIdx, ...cells[safeIdx].neighbors]);
+    const safe = new Set([firstClick, ...neighborsOf(firstClick)]);
     const candidates = [];
-    for (let i = 0; i < cells.length; i++) {
+    for (let i = 0; i < total; i++) {
       if (!safe.has(i)) candidates.push(i);
     }
-    // Teilweiser Fisher-Yates-Shuffle
-    for (let n = 0; n < cfg.mines; n++) {
-      const j = n + Math.floor(Math.random() * (candidates.length - n));
+
+    const rand = seed != null ? mulberry32(seed) : Math.random;
+    const mineSet = [];
+    for (let n = 0; n < mines; n++) {
+      const j = n + Math.floor(rand() * (candidates.length - n));
       [candidates[n], candidates[j]] = [candidates[j], candidates[n]];
-      cells[candidates[n]].mine = true;
+      mineSet.push(candidates[n]);
+    }
+    return mineSet;
+  }
+
+  function placeMines(safeIdx) {
+    const mineSet = new Set(computeMineSet(currentSeed, safeIdx, cfg.cols, cfg.rows, cfg.mines));
+    for (let i = 0; i < cells.length; i++) {
+      cells[i].mine = mineSet.has(i);
     }
     // Nachbar-Zahlen berechnen
     for (const cell of cells) {
@@ -184,7 +257,9 @@
 
   function reveal(i) {
     const cell = cells[i];
-    if (cell.flagged || cell.revealed || over) return;
+    if (cell.flagged || cell.revealed || over || !boardReady) return;
+    recordAction(i, 'r');
+    if (gameSeed == null) gameSeed = currentSeed;
 
     if (!started) {
       started = true;
@@ -202,9 +277,14 @@
     checkWin();
   }
 
+  function recordAction(i, kind) {
+    actions.push([i, kind, Math.round(performance.now() - gameStartTs)]);
+  }
+
   function toggleFlag(i) {
     const cell = cells[i];
-    if (!cell || cell.revealed || over) return;
+    if (!cell || cell.revealed || over || !boardReady) return;
+    recordAction(i, 'f');
 
     cell.flagged = !cell.flagged;
     flagCount += cell.flagged ? 1 : -1;
@@ -223,7 +303,8 @@
 
   function chord(i) {
     const cell = cells[i];
-    if (!cell.revealed || cell.adj === 0 || over) return;
+    if (!cell.revealed || cell.adj === 0 || over || !boardReady) return;
+    recordAction(i, 'c');
 
     const targets = cell.neighbors.filter((n) => !cells[n].flagged && !cells[n].revealed);
     if (!targets.length) return;
@@ -274,6 +355,7 @@
       }
       updateMineCounter();
       confetti();
+      finalTimeMs = Math.round(elapsedMs);
       const sec = Math.max(1, Math.round(elapsedMs / 1000));
       setTimeout(() => showWinModal(sec), 650);
     } else {
@@ -345,64 +427,45 @@
 
   /* ---------- Highscores (localStorage) ---------- */
 
-  function loadScores() {
+  async function fetchTop(diffKey) {
     try {
-      return JSON.parse(localStorage.getItem(HS_KEY)) || {};
+      const res = await fetch(`${API_URL}?action=top&difficulty=${encodeURIComponent(diffKey)}`);
+      const data = await res.json();
+      if (res.ok && data && data.boards) return data.boards[diffKey] || [];
     } catch {
-      return {};
+      /* API offline */
     }
+    return null;
   }
 
-  function saveScores(data) {
+  async function fetchAllTop() {
     try {
-      localStorage.setItem(HS_KEY, JSON.stringify(data));
+      const res = await fetch(`${API_URL}?action=top`);
+      const data = await res.json();
+      if (res.ok && data && data.boards) return data.boards;
     } catch {
-      /* Speicher nicht verfügbar – ignorieren */
+      /* API offline */
     }
+    return null;
   }
 
-  function qualifiesForBoard(sec) {
-    const list = loadScores()[diff] || [];
-    return list.length < MAX_SCORES || sec < list[list.length - 1].time;
-  }
-
-  function saveScore(rawName, sec) {
-    const name = (rawName || '').trim() || 'Anonym';
-    const data = loadScores();
-    const list = data[diff] || [];
-    list.push({ name, time: sec, date: new Date().toISOString() });
-    list.sort((a, b) => a.time - b.time);
-    data[diff] = list.slice(0, MAX_SCORES);
-    saveScores(data);
-    renderBest();
-  }
-
-  function clearScores(key) {
-    const data = loadScores();
-    delete data[key];
-    saveScores(data);
-  }
-
-  function fmtDate(iso) {
-    try {
-      return new Date(iso).toLocaleDateString('de-DE');
-    } catch {
-      return '';
+  async function refreshBest() {
+    const list = await fetchTop(diff);
+    if (list == null) {
+      bestEl.textContent = 'Rangliste derzeit nicht erreichbar';
+      return;
     }
-  }
-
-  function renderBest() {
-    const list = loadScores()[diff] || [];
     if (!list.length) {
-      bestEl.textContent = `Noch keine Bestzeit für „${cfg.label}“`;
+      bestEl.textContent = `Noch keine Einträge für „${cfg.label}“`;
       return;
     }
     const best = list[0];
-    bestEl.textContent = `Bestzeit (${cfg.label}): ${formatTime(best.time * 1000)} – ${best.name}`;
+    bestEl.textContent = `Beste Zeit (${cfg.label}): ${formatTime(best.time_ms)} – ${best.name}`;
   }
 
-  function renderScoresModal() {
-    const data = loadScores();
+  async function renderScoresModal() {
+    scoreGrid.innerHTML = '<p class="lb-status">Rangliste wird geladen …</p>';
+    const boards = await fetchAllTop();
     scoreGrid.innerHTML = '';
     const medals = ['🥇', '🥈', '🥉', '4.', '5.'];
 
@@ -414,8 +477,13 @@
       h.textContent = `${d.label} (${d.cols}×${d.rows})`;
       col.appendChild(h);
 
-      const list = data[key] || [];
-      if (!list.length) {
+      const list = boards ? boards[key] || [] : null;
+      if (list == null) {
+        const p = document.createElement('p');
+        p.className = 'empty error';
+        p.textContent = 'Rangliste nicht erreichbar';
+        col.appendChild(p);
+      } else if (!list.length) {
         const p = document.createElement('p');
         p.className = 'empty';
         p.textContent = 'Noch keine Einträge';
@@ -436,27 +504,16 @@
 
           const time = document.createElement('span');
           time.className = 'time';
-          time.textContent = formatTime(entry.time * 1000);
+          time.textContent = formatTime(entry.time_ms);
 
           const date = document.createElement('span');
           date.className = 'date';
-          date.textContent = fmtDate(entry.date);
+          date.textContent = entry.date || '';
 
           li.append(rank, name, time, date);
           ol.appendChild(li);
         });
         col.appendChild(ol);
-
-        const clearBtn = document.createElement('button');
-        clearBtn.type = 'button';
-        clearBtn.className = 'link-btn';
-        clearBtn.textContent = 'Liste leeren';
-        clearBtn.addEventListener('click', () => {
-          clearScores(key);
-          renderScoresModal();
-          renderBest();
-        });
-        col.appendChild(clearBtn);
       }
 
       scoreGrid.appendChild(col);
@@ -481,14 +538,14 @@
   function showWinModal(sec) {
     pendingWinSec = sec;
     winTimeEl.textContent = formatTime(sec * 1000);
-    const qualifies = qualifiesForBoard(sec);
-    winForm.style.display = qualifies ? '' : 'none';
-    winNoteEl.textContent = qualifies
-      ? `Platz in den Top ${MAX_SCORES}! Trag dich in die Bestenliste ein.`
-      : `Nicht in den Top ${MAX_SCORES} – aber eine runde Partie!`;
+    const online = gameSeed != null;
+    winForm.style.display = online ? '' : 'none';
+    winNoteEl.textContent = online
+      ? 'Trag dich in die globale Rangliste ein.'
+      : 'Rangliste derzeit offline – Einreichung nicht möglich.';
     winNameInput.value = '';
     openModal(winModal);
-    if (qualifies) setTimeout(() => winNameInput.focus(), 260);
+    if (online) setTimeout(() => winNameInput.focus(), 260);
   }
 
   /* ---------- Konfetti ---------- */
@@ -619,19 +676,42 @@
 
     // Bestzeiten-Modal
     scoresBtn.addEventListener('click', () => {
-      renderScoresModal();
       openModal(scoresModal);
+      renderScoresModal();
     });
     $('scores-close').addEventListener('click', () => closeModal(scoresModal));
 
     // Gewinn-Modal
     $('win-close').addEventListener('click', () => closeModal(winModal));
-    winForm.addEventListener('submit', (e) => {
+    winForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (pendingWinSec == null) return;
-      saveScore(winNameInput.value, pendingWinSec);
-      pendingWinSec = null;
-      closeModal(winModal);
+      if (pendingWinSec == null || gameSeed == null) return;
+      const btn = winForm.querySelector('button');
+      btn.disabled = true;
+      winNoteEl.textContent = 'Wird eingetragen …';
+      try {
+        const res = await fetch(`${API_URL}?action=submit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            difficulty: diff,
+            seed: gameSeed,
+            name: winNameInput.value,
+            time_ms: finalTimeMs,
+            actions,
+          }),
+        });
+        const data = await res.json();
+        winForm.style.display = 'none';
+        winNoteEl.textContent = data.ok
+          ? `${data.message}${data.rank ? ` (Platz ${data.rank})` : ''}`
+          : data.message || 'Einreichung fehlgeschlagen.';
+        if (data.ok) refreshBest();
+      } catch {
+        winNoteEl.textContent = 'Übertragung fehlgeschlagen.';
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     // Backdrop-Klick schließt Modals
@@ -675,5 +755,7 @@
     get info() {
       return { diff, started, over, won, flagCount, revealedCount, total: cells.length };
     },
+    get replay() { return { seed: gameSeed, actions }; },
+    computeMineSet,
   };
 })();
