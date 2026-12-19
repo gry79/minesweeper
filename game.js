@@ -26,6 +26,7 @@
   const mineCounterEl = $('mine-counter');
   const timerEl = $('timer');
   const faceBtn = $('face-btn');
+  const pauseBtn = $('pause-btn');
   const bestEl = $('best-time');
   const scoresBtn = $('scores-btn');
   const winModal = $('win-modal');
@@ -63,6 +64,10 @@
   let gameStartTs = 0;        // performance.now() beim Freischalten des Bretts
   let gameSeed = null;        // Snapshot des beim ersten Klick genutzten Seeds
   let finalTimeMs = 0;        // Endzeit bei Sieg (für die Einreichung)
+  let paused = false;          // Pause aktiv (Brett blur + Input gesperrt)
+  let elapsedBeforePause = 0;  // gespielte ms vor der aktuellen Pause
+  let pauseAccumMs = 0;        // kumulierte Pausendauer (für Aktions-Zeitstempel)
+  let pauseStartTs = 0;        // performance.now() beim Beginn der aktuellen Pause
 
   // Touch-Bedienung
   let longPressTimer = null;
@@ -140,9 +145,16 @@
     actions = [];
     gameSeed = null;
     finalTimeMs = 0;
+    paused = false;
+    elapsedBeforePause = 0;
+    pauseAccumMs = 0;
     boardReady = false;
     timerEl.textContent = '00:00';
     faceBtn.textContent = '🙂';
+    pauseBtn.textContent = '⏸';
+    pauseBtn.disabled = true;
+    boardEl.classList.remove('paused');
+    boardWrap.classList.remove('paused');
     boardWrap.classList.remove('shake');
     buildBoard();
     updateMineCounter();
@@ -264,6 +276,8 @@
     if (!started) {
       started = true;
       placeMines(i);
+      startTs = Date.now();
+      pauseBtn.disabled = false;
       startTimer();
     }
 
@@ -278,7 +292,9 @@
   }
 
   function recordAction(i, kind) {
-    actions.push([i, kind, Math.round(performance.now() - gameStartTs)]);
+    // Pausenzeit herausrechnen, damit die Replay-Zeit zum Timer passt
+    const t = Math.round(performance.now() - gameStartTs - pauseAccumMs);
+    actions.push([i, kind, t]);
   }
 
   function toggleFlag(i) {
@@ -329,6 +345,31 @@
     checkWin();
   }
 
+  /* ---------- Pause ---------- */
+
+  function togglePause() {
+    if (!started || over || !boardReady) return;
+    if (paused) {
+      paused = false;
+      pauseAccumMs += performance.now() - pauseStartTs;
+      startTs = Date.now() - elapsedBeforePause;
+      startTimer();
+      boardEl.classList.remove('paused');
+      boardWrap.classList.remove('paused');
+      pauseBtn.textContent = '⏸';
+      pauseBtn.setAttribute('aria-label', 'Pause');
+    } else {
+      paused = true;
+      elapsedBeforePause = Date.now() - startTs;
+      pauseStartTs = performance.now();
+      stopTimer();
+      boardEl.classList.add('paused');
+      boardWrap.classList.add('paused');
+      pauseBtn.textContent = '▶';
+      pauseBtn.setAttribute('aria-label', 'Fortsetzen');
+    }
+  }
+
   /* ---------- Spielende ---------- */
 
   function checkWin() {
@@ -340,6 +381,7 @@
     won = didWin;
     if (started) elapsedMs = Date.now() - startTs;
     stopTimer();
+    pauseBtn.disabled = true;
     boardEl.classList.add('finished');
 
     if (didWin) {
@@ -380,7 +422,6 @@
   /* ---------- Timer & Anzeigen ---------- */
 
   function startTimer() {
-    startTs = Date.now();
     timerId = setInterval(() => {
       timerEl.textContent = formatTime(Date.now() - startTs);
     }, 250);
@@ -598,6 +639,9 @@
     // Gesicht = neues Spiel
     faceBtn.addEventListener('click', newGame);
 
+    // Pause / Fortsetzen
+    pauseBtn.addEventListener('click', togglePause);
+
     // Brett: Rechtsklick = Flagge
     boardEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -729,6 +773,9 @@
       if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) {
         newGame();
       }
+      if ((e.key === 'p' || e.key === 'P') && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) {
+        togglePause();
+      }
     });
 
     // Fenstergröße → Zellgröße anpassen
@@ -753,7 +800,7 @@
   window.__minesweeper = {
     get cells() { return cells; },
     get info() {
-      return { diff, started, over, won, flagCount, revealedCount, total: cells.length };
+      return { diff, started, over, won, flagCount, revealedCount, total: cells.length, paused };
     },
     get replay() { return { seed: gameSeed, actions }; },
     computeMineSet,

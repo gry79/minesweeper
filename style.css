@@ -187,6 +187,7 @@ body {
 /* ---------- Spielbrett ---------- */
 
 .board-wrap {
+  position: relative;
   display: flex;
   overflow-x: auto;
   padding: 12px;
@@ -644,6 +645,12 @@ kbd {
     font-size: 1.6rem;
   }
 
+  .pause-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 1.15rem;
+  }
+
   .help {
     font-size: 0.78rem;
   }
@@ -685,4 +692,50 @@ kbd {
   opacity: 0.6;
   cursor: default;
   transform: none;
+}
+
+/* ---------- Pause ---------- */
+
+.hud-mid {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pause-btn {
+  width: 46px;
+  height: 46px;
+  font-size: 1.35rem;
+}
+
+.pause-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pause-btn:disabled:hover {
+  transform: none;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* Brett während der Pause unkenntlich machen + Input sperren */
+.board.paused {
+  filter: blur(9px) saturate(0.7);
+  pointer-events: none;
+  transition: filter 0.25s ease;
+}
+
+.board-wrap.paused::after {
+  content: '⏸ Pausiert';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-size: 1.05rem;
+  color: var(--text);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
 }

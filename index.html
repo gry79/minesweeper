@@ -34,7 +34,10 @@
     <section class="panel game-panel">
       <div class="hud">
         <div class="counter" id="mine-counter" title="Verbleibende Minen">010</div>
-        <button type="button" class="face" id="face-btn" title="Neues Spiel starten" aria-label="Neues Spiel starten">🙂</button>
+        <div class="hud-mid">
+          <button type="button" class="face" id="face-btn" title="Neues Spiel starten" aria-label="Neues Spiel starten">🙂</button>
+          <button type="button" class="face pause-btn" id="pause-btn" title="Pause / Fortsetzen" aria-label="Pause" disabled>⏸</button>
+        </div>
         <div class="counter" id="timer" title="Vergangene Zeit">00:00</div>
       </div>
 
@@ -50,7 +53,7 @@
 
     <footer class="help">
       <p>🖱️ <b>Linksklick</b> deckt auf · <b>Rechtsklick</b> setzt eine Flagge · <b>Klick auf eine Zahl</b> öffnet die Umgebung (Chording)</p>
-      <p>📱 Tap = aufdecken · Lange gedrückt halten = Flagge · Taste <kbd>R</kbd> = neues Spiel</p>
+      <p>📱 Tap = aufdecken · Lange gedrückt halten = Flagge · Taste <kbd>R</kbd> = neues Spiel · <kbd>P</kbd> = Pause</p>
     </footer>
   </main>
 
