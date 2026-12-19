@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Minesweeper · Modern Edition</title>
+  <meta name="description" content="Das klassische Minesweeper von Windows 95/98 – neu gedacht mit modernem Design. Anfänger, Fortgeschritten, Experte.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>💣</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <main class="app">
+    <header class="hero">
+      <h1>💣 Minesweeper</h1>
+      <p class="tagline">Der Klassiker von 1995 – neu gedacht.</p>
+    </header>
+
+    <nav class="difficulty" aria-label="Schwierigkeitsgrad">
+      <button type="button" data-diff="beginner" class="active">
+        Anfänger <small>9×9 · 10 Minen</small>
+      </button>
+      <button type="button" data-diff="intermediate">
+        Fortgeschritten <small>16×16 · 40 Minen</small>
+      </button>
+      <button type="button" data-diff="expert">
+        Experte <small>30×16 · 99 Minen</small>
+      </button>
+    </nav>
+
+    <section class="panel game-panel">
+      <div class="hud">
+        <div class="counter" id="mine-counter" title="Verbleibende Minen">010</div>
+        <button type="button" class="face" id="face-btn" title="Neues Spiel starten" aria-label="Neues Spiel starten">🙂</button>
+        <div class="counter" id="timer" title="Vergangene Zeit">00:00</div>
+      </div>
+
+      <div class="board-wrap" id="board-wrap">
+        <div class="board" id="board" aria-label="Spielbrett"></div>
+      </div>
+
+      <div class="game-footer">
+        <span class="best" id="best-time"></span>
+        <button type="button" class="ghost-btn" id="scores-btn">🏆 Bestzeiten</button>
+      </div>
+    </section>
+
+    <footer class="help">
+      <p>🖱️ <b>Linksklick</b> deckt auf · <b>Rechtsklick</b> setzt eine Flagge · <b>Klick auf eine Zahl</b> öffnet die Umgebung (Chording)</p>
+      <p>📱 Tap = aufdecken · Lange gedrückt halten = Flagge · Taste <kbd>R</kbd> = neues Spiel</p>
+    </footer>
+  </main>
+
+  <!-- Gewinn-Modal -->
+  <div class="modal-backdrop" id="win-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="win-title">
+      <h2 id="win-title">🎉 Gewonnen!</h2>
+      <p class="win-time">Deine Zeit: <b id="win-time">00:00</b></p>
+      <p class="win-note" id="win-note"></p>
+      <form id="win-score-form" class="score-form">
+        <input type="text" id="win-name" placeholder="Dein Name" maxlength="14" autocomplete="off" aria-label="Dein Name">
+        <button type="submit" class="primary-btn">Speichern</button>
+      </form>
+      <button type="button" class="ghost-btn" id="win-close">Schließen</button>
+    </div>
+  </div>
+
+  <!-- Bestzeiten-Modal -->
+  <div class="modal-backdrop" id="scores-modal">
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="scores-title">
+      <h2 id="scores-title">🏆 Bestzeiten</h2>
+      <div class="score-grid" id="score-grid"></div>
+      <button type="button" class="ghost-btn" id="scores-close">Schließen</button>
+    </div>
+  </div>
+
+  <div class="confetti" id="confetti" aria-hidden="true"></div>
+
+  <script src="game.js"></script>
+</body>
+</html>
