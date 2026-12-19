@@ -1,0 +1,4 @@
+# SQLite-Daten der Leaderboard-API (wird auf dem Server neu angelegt)
+api/data/leaderboard.sqlite
+api/data/leaderboard.sqlite-wal
+api/data/leaderboard.sqlite-shm
