@@ -37,6 +37,8 @@
   const scoresModal = $('scores-modal');
   const scoreGrid = $('score-grid');
   const confettiEl = $('confetti');
+  const modeRevealBtn = $('mode-reveal');
+  const modeFlagBtn = $('mode-flag');
   const diffButtons = Array.from(document.querySelectorAll('.difficulty button'));
 
   /* ---------- Zustand ---------- */
@@ -74,6 +76,8 @@
   let longPressFired = false;
   let touchStartX = 0;
   let touchStartY = 0;
+  let flagMode = false;       // Tipp setzt Flagge statt aufzudecken
+  let gameGen = 0;            // verhindert, dass ein veralteter Seed ein neueres Spiel überschreibt
 
   /* ---------- BrettAufbau ---------- */
 
@@ -133,6 +137,7 @@
   }
 
   async function newGame() {
+    const gen = ++gameGen;
     cfg = DIFFICULTIES[diff];
     started = false;
     over = false;
@@ -144,30 +149,43 @@
     elapsedMs = 0;
     actions = [];
     gameSeed = null;
+    currentSeed = null;
+    rng = null;
     finalTimeMs = 0;
     paused = false;
     elapsedBeforePause = 0;
     pauseAccumMs = 0;
+    pauseStartTs = 0;
+    pendingWinSec = null;
     boardReady = false;
     timerEl.textContent = '00:00';
-    faceBtn.textContent = '🙂';
+    setFace('🙂');
     pauseBtn.textContent = '⏸';
+    pauseBtn.setAttribute('aria-label', 'Pause');
     pauseBtn.disabled = true;
     boardEl.classList.remove('paused');
     boardWrap.classList.remove('paused');
     boardWrap.classList.remove('shake');
+    closeAllModals();
     buildBoard();
     updateMineCounter();
     applyCellSize();
     boardEl.classList.add('waiting');
 
-    currentSeed = await fetchSeed();
+    const seed = await fetchSeed();
+    if (gen !== gameGen) return; // inzwischen wurde ein neueres Spiel gestartet
+    currentSeed = seed;
     rng = currentSeed != null ? mulberry32(currentSeed) : null;
 
     boardReady = true;
     boardEl.classList.remove('waiting');
     gameStartTs = performance.now();
     refreshBest();
+  }
+
+  /** Gesicht nur setzen, wenn es sich wirklich ändert – sonst bricht iOS den folgenden Click ab. */
+  function setFace(emoji) {
+    if (faceBtn.textContent !== emoji) faceBtn.textContent = emoji;
   }
 
   /* ---------- Minen & Flood-Fill ---------- */
@@ -385,7 +403,7 @@
     boardEl.classList.add('finished');
 
     if (didWin) {
-      faceBtn.textContent = '😎';
+      setFace('😎');
       // Restliche Minen automatisch flaggen
       for (const cell of cells) {
         if (cell.mine && !cell.flagged) {
@@ -401,7 +419,7 @@
       const sec = Math.max(1, Math.round(elapsedMs / 1000));
       setTimeout(() => showWinModal(sec), 650);
     } else {
-      faceBtn.textContent = '😵';
+      setFace('😵');
       boardWrap.classList.add('shake');
       cells.forEach((cell, i) => {
         if (cell.mine && !cell.flagged && i !== explodedIdx) {
@@ -454,15 +472,34 @@
 
   function applyCellSize() {
     // Nutzbare Breite = Content-Box des board-wraps (Padding abziehen),
-    // including Grid-Lücken, damit das Brett auch auf schmalen Screens passt
+    // inkl. Grid-Lücken, damit das Brett auch auf schmalen Screens passt
     const cs = getComputedStyle(boardWrap);
-    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-    const avail = boardWrap.clientWidth - pad;
+    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
     const gap = 3; // muss zum gap von .board passen
-    const size = Math.max(
-      22,
-      Math.min(cfg.maxCell, Math.floor((avail - (cfg.cols - 1) * gap) / cfg.cols))
-    );
+    const availW = Math.max(0, boardWrap.clientWidth - padX);
+    const fittedW = Math.floor((availW - (cfg.cols - 1) * gap) / cfg.cols);
+
+    const viewH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const availH = Math.max(0, viewH - boardWrap.getBoundingClientRect().top - padY - 16);
+    const fittedH = Math.floor((availH - (cfg.rows - 1) * gap) / cfg.rows);
+
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const minTap = coarse ? 28 : 22;
+
+    let size;
+    if (fittedW >= 22) {
+      // Brett passt in die Breite: so groß wie möglich, ohne unnötiges Scrollen
+      size = Math.min(cfg.maxCell, fittedW);
+      // Nur im Querformat auf dem Handy an die Höhe anpassen – Desktop behält die gewohnte Größe
+      if (coarse && viewH <= 500 && fittedH > 0) {
+        size = Math.min(size, Math.max(minTap, fittedH));
+      }
+      size = Math.max(22, size);
+    } else {
+      // z. B. Experte auf dem Handy: horizontal scrollen, Zellen trotzdem treffsicher
+      size = minTap;
+    }
     document.documentElement.style.setProperty('--cell', size + 'px');
   }
 
@@ -563,17 +600,32 @@
 
   /* ---------- Modals ---------- */
 
+  function syncModalLock() {
+    const open = winModal.classList.contains('open') || scoresModal.classList.contains('open');
+    document.body.classList.toggle('modal-open', open);
+  }
+
   function openModal(el) {
     el.classList.add('open');
+    syncModalLock();
   }
 
   function closeModal(el) {
     el.classList.remove('open');
+    syncModalLock();
   }
 
   function closeAllModals() {
     closeModal(winModal);
     closeModal(scoresModal);
+  }
+
+  function setFlagMode(on) {
+    flagMode = !!on;
+    modeRevealBtn.classList.toggle('active', !flagMode);
+    modeFlagBtn.classList.toggle('active', flagMode);
+    modeRevealBtn.setAttribute('aria-pressed', String(!flagMode));
+    modeFlagBtn.setAttribute('aria-pressed', String(flagMode));
   }
 
   function showWinModal(sec) {
@@ -636,11 +688,18 @@
       });
     }
 
-    // Gesicht = neues Spiel
-    faceBtn.addEventListener('click', newGame);
+    // Gesicht = neues Spiel (auch während einer laufenden Partie)
+    faceBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      newGame();
+    });
 
     // Pause / Fortsetzen
     pauseBtn.addEventListener('click', togglePause);
+
+    // Touch: Aufdecken- vs. Flaggen-Modus
+    modeRevealBtn.addEventListener('click', () => setFlagMode(false));
+    modeFlagBtn.addEventListener('click', () => setFlagMode(true));
 
     // Brett: Rechtsklick = Flagge
     boardEl.addEventListener('contextmenu', (e) => {
@@ -661,11 +720,14 @@
         if (cellEl) chord(Number(cellEl.dataset.i));
         return;
       }
-      if (e.button === 0) faceBtn.textContent = '😮';
+      if (e.button === 0) setFace('😮');
     });
 
     document.addEventListener('mouseup', () => {
-      if (!over) faceBtn.textContent = '🙂';
+      // Nur zurücksetzen, wenn das Gesicht gerade „erschrocken“ ist.
+      // Ein No-Op-Schreiben von textContent würde auf Touch-Geräten den
+      // anschließenden Click auf den Smiley verschlucken.
+      if (!over && faceBtn.textContent === '😮') setFace('🙂');
     });
 
     // Brett: Klick (aufdecken oder Chording)
@@ -679,6 +741,7 @@
       if (!cellEl) return;
       const i = Number(cellEl.dataset.i);
       if (cells[i].revealed) chord(i);
+      else if (flagMode) toggleFlag(i);
       else reveal(i);
     });
 
@@ -722,11 +785,14 @@
     scoresBtn.addEventListener('click', () => {
       openModal(scoresModal);
       renderScoresModal();
+      $('scores-close').focus({ preventScroll: true });
     });
     $('scores-close').addEventListener('click', () => closeModal(scoresModal));
+    $('scores-close-x').addEventListener('click', () => closeModal(scoresModal));
 
     // Gewinn-Modal
     $('win-close').addEventListener('click', () => closeModal(winModal));
+    $('win-close-x').addEventListener('click', () => closeModal(winModal));
     winForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (pendingWinSec == null || gameSeed == null) return;
@@ -780,6 +846,9 @@
 
     // Fenstergröße → Zellgröße anpassen
     window.addEventListener('resize', applyCellSize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', applyCellSize);
+    }
   }
 
   /* ---------- Start ---------- */
@@ -791,6 +860,7 @@
       for (const b of diffButtons) b.classList.toggle('active', b.dataset.diff === diff);
     }
     bindEvents();
+    setFlagMode(false);
     newGame();
   }
 
