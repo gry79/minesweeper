@@ -1,0 +1,182 @@
+name: Deploy Hostpoint
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: PHP syntax check
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find . -type f -name '*.php' -not -path './.git/*' | sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No PHP files found"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            php -l "$f"
+          done
+
+      - name: Simulator CLI smoke test
+        run: |
+          set -euo pipefail
+          hash="$(php api/sim.php hash 42 40 9 9 10)"
+          echo "Board hash: $hash"
+          test "${#hash}" -eq 64
+
+      - name: JS ↔ PHP board-hash cross-check
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('fs');
+          const vm = require('vm');
+          const crypto = require('crypto');
+          const { execFileSync } = require('child_process');
+
+          const src = fs.readFileSync('game.js', 'utf8');
+          const start = src.indexOf('  function mulberry32');
+          const end = src.indexOf('  function placeMines');
+          if (start < 0 || end < 0 || end <= start) {
+            throw new Error('Could not extract computeMineSet from game.js');
+          }
+          const sandbox = { Math, Set, console };
+          vm.createContext(sandbox);
+          vm.runInContext(src.slice(start, end) + '\nthis.computeMineSet = computeMineSet;', sandbox);
+
+          const cases = [
+            [42, 40, 9, 9, 10],
+            [1, 0, 16, 16, 40],
+            [4294967295, 17, 30, 16, 99],
+          ];
+
+          for (const [seed, firstClick, cols, rows, mines] of cases) {
+            const minesJs = sandbox.computeMineSet(seed, firstClick, cols, rows, mines)
+              .slice()
+              .sort((a, b) => a - b);
+            const jsHash = crypto.createHash('sha256').update(minesJs.join(',')).digest('hex');
+            const phpHash = execFileSync(
+              'php',
+              ['api/sim.php', 'hash', String(seed), String(firstClick), String(rows), String(cols), String(mines)],
+              { encoding: 'utf8' }
+            ).trim();
+            if (jsHash !== phpHash) {
+              console.error('Mismatch', { seed, firstClick, cols, rows, mines, jsHash, phpHash, minesJs });
+              process.exit(1);
+            }
+            console.log(`OK seed=${seed} firstClick=${firstClick} ${cols}x${rows}/${mines}`);
+          }
+          EOF
+
+  deploy:
+    name: Deploy to Hostpoint
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-hostpoint
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          HOSTPOINT_SSH_HOST: ${{ secrets.HOSTPOINT_SSH_HOST }}
+          HOSTPOINT_SSH_USER: ${{ secrets.HOSTPOINT_SSH_USER }}
+          HOSTPOINT_SSH_KEY: ${{ secrets.HOSTPOINT_SSH_KEY }}
+          HOSTPOINT_SSH_PORT: ${{ secrets.HOSTPOINT_SSH_PORT }}
+          HOSTPOINT_TARGET_PATH: ${{ secrets.HOSTPOINT_TARGET_PATH }}
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for name in HOSTPOINT_SSH_HOST HOSTPOINT_SSH_USER HOSTPOINT_SSH_KEY HOSTPOINT_TARGET_PATH; do
+            if [ -z "${!name}" ]; then
+              echo "Missing required secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+          PORT="${HOSTPOINT_SSH_PORT:-22}"
+          TARGET="${HOSTPOINT_TARGET_PATH%/}"
+          if [ -z "$TARGET" ] || [ "$TARGET" = "/" ] || [ "$TARGET" = "/home" ]; then
+            echo "HOSTPOINT_TARGET_PATH looks unsafe: '${HOSTPOINT_TARGET_PATH}'"
+            exit 1
+          fi
+
+          umask 077
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$HOSTPOINT_SSH_KEY" > ~/.ssh/hostpoint_deploy
+          chmod 600 ~/.ssh/hostpoint_deploy
+
+          ssh-keyscan -p "$PORT" -H "$HOSTPOINT_SSH_HOST" >> ~/.ssh/known_hosts
+          if ! grep -q . ~/.ssh/known_hosts; then
+            echo "ssh-keyscan returned no host keys for $HOSTPOINT_SSH_HOST"
+            exit 1
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+          {
+            echo "HOSTPOINT_SSH_PORT=$PORT"
+            echo "HOSTPOINT_TARGET_PATH=$TARGET"
+          } >> "$GITHUB_ENV"
+
+      - name: Check remote rsync and target path
+        env:
+          HOSTPOINT_SSH_HOST: ${{ secrets.HOSTPOINT_SSH_HOST }}
+          HOSTPOINT_SSH_USER: ${{ secrets.HOSTPOINT_SSH_USER }}
+        run: |
+          set -euo pipefail
+          ssh -p "$HOSTPOINT_SSH_PORT" \
+            -i ~/.ssh/hostpoint_deploy \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            "$HOSTPOINT_SSH_USER@$HOSTPOINT_SSH_HOST" \
+            "command -v rsync >/dev/null && test -d '$HOSTPOINT_TARGET_PATH' && test -w '$HOSTPOINT_TARGET_PATH'"
+
+      - name: Deploy via rsync
+        env:
+          HOSTPOINT_SSH_HOST: ${{ secrets.HOSTPOINT_SSH_HOST }}
+          HOSTPOINT_SSH_USER: ${{ secrets.HOSTPOINT_SSH_USER }}
+        run: |
+          set -euo pipefail
+          rsync -rlvz --delete --omit-dir-times --no-perms --no-owner --no-group \
+            --exclude '.git/' \
+            --exclude '.github/' \
+            --exclude '.gitignore' \
+            --exclude '.DS_Store' \
+            --exclude '**/.DS_Store' \
+            --exclude 'api/README.md' \
+            --exclude 'api/data/*.sqlite' \
+            --exclude 'api/data/*.sqlite-*' \
+            --exclude 'api/data/*.db' \
+            --exclude 'api/data/*.db-*' \
+            --exclude 'api/data/*.lock' \
+            --filter 'P api/data/*.sqlite' \
+            --filter 'P api/data/*.sqlite-*' \
+            --filter 'P api/data/*.db' \
+            --filter 'P api/data/*.db-*' \
+            --filter 'P api/data/*.lock' \
+            -e "ssh -p $HOSTPOINT_SSH_PORT -i $HOME/.ssh/hostpoint_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            ./ "$HOSTPOINT_SSH_USER@$HOSTPOINT_SSH_HOST:$HOSTPOINT_TARGET_PATH/"
+
+      - name: Remove deploy key
+        if: always()
+        run: rm -f ~/.ssh/hostpoint_deploy

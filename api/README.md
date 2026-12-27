@@ -33,6 +33,43 @@ Requests (curl, DevTools, signierte Secrets) bringen nichts.
    `leaderboard.php` (`LB_RATE_MAX_PER_HOUR`, `LB_RATE_MIN_GAP`,
    `LB_MIN_TIME_MS`, `LB_TIME_TOLERANCE_MS`, `LB_ALLOWED_ORIGINS` …).
 
+### Automatisches Deployment auf Hostpoint
+
+Der Workflow `.github/workflows/deploy.yml` prüft PHP-Syntax und den
+JS↔PHP-Board-Hash. Nach erfolgreicher Prüfung deployed er per SSH/rsync auf
+Hostpoint:
+
+- bei jedem Push/Merge auf `main`
+- manuell über **Actions → Deploy Hostpoint → Run workflow** (nur von `main`)
+
+Die SQLite-Laufzeitdateien in `api/data/` (`leaderboard.sqlite`, `-wal`, `-shm`
+sowie weitere `*.sqlite*`, `*.db*`, `*.lock`) werden weder überschrieben noch
+gelöscht. `api/data/.htaccess` wird weiterhin mit deployed.
+
+GitHub Secrets unter **Settings → Secrets and variables → Actions**:
+
+| Secret | Pflicht | Beispiel |
+|---|---|---|
+| `HOSTPOINT_SSH_HOST` | ja | `HauptAccount.ssh.cloud.hostpoint.ch` |
+| `HOSTPOINT_SSH_USER` | ja | `HauptAccount` |
+| `HOSTPOINT_SSH_KEY` | ja | privater Schlüssel inkl. `BEGIN`/`END`-Zeilen, **ohne** Passphrase |
+| `HOSTPOINT_TARGET_PATH` | ja | `/home/HauptAccount/www/ihre-domain.ch` |
+| `HOSTPOINT_SSH_PORT` | nein | `22` (Standard, falls leer) |
+
+Deploy-Schlüsselpaar erzeugen (Passphrase leer lassen, sonst kann GitHub
+Actions den Key nicht nutzen):
+
+```bash
+ssh-keygen -t ed25519 -C "github-hostpoint-deploy" -f ./hostpoint_deploy -N ""
+```
+
+- **Privat** (`hostpoint_deploy`): komplett in das Secret `HOSTPOINT_SSH_KEY`
+- **Öffentlich** (`hostpoint_deploy.pub`): im Hostpoint Control Panel unter
+  **Advanced → SSH-Zugang → SSH Authorized Keys bearbeiten** einfügen
+
+Danach den privaten Key lokal löschen oder sicher verwahren. SSH-Login
+funktioniert nur mit dem Hosting-Hauptaccount, nicht mit der Hostpoint ID.
+
 ## Schutzschichten gegen Missbrauch
 
 - Serververgabe + Einmal-Seed mit TTL (keine Seed-Farmerei, keine Wiederverwendung)
