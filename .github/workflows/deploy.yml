@@ -92,6 +92,60 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Cache-bust local assets in index.html
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_SHA::7}"
+          python3 - "$VERSION" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          if not re.fullmatch(r"[0-9a-fA-F]{7,40}", version):
+              raise SystemExit(f"invalid cache-bust version: {version!r}")
+
+          path = Path("index.html")
+          html = path.read_text(encoding="utf-8")
+          attr_re = re.compile(
+              r'(?P<prefix>\b(?:href|src)\s*=\s*["\'])'
+              r'(?P<url>(?!https?:|data:|mailto:|//)[^"\']+?)'
+              r'(?P<suffix>["\'])',
+              re.IGNORECASE,
+          )
+          local_asset_re = re.compile(
+              r"\.(?:css|js|mjs|json|webmanifest|svg|png|ico|jpg|jpeg|gif|webp)(?:[?#]|$)",
+              re.IGNORECASE,
+          )
+
+          stamped = []
+
+          def stamp(match):
+              url = match.group("url")
+              if url.startswith("#") or not local_asset_re.search(url.split("#", 1)[0]):
+                  return match.group(0)
+              base, frag = (url.split("#", 1) + [""])[:2]
+              path_part, _, query = base.partition("?")
+              params = [part for part in query.split("&") if part and not part.startswith("v=")]
+              params.append(f"v={version}")
+              new_url = path_part + "?" + "&".join(params)
+              if frag:
+                  new_url += "#" + frag
+              stamped.append(new_url)
+              return match.group("prefix") + new_url + match.group("suffix")
+
+          new_html = attr_re.sub(stamp, html)
+          required = ("style.css", "game.js")
+          missing = [name for name in required if not any(item.split("?", 1)[0] == name for item in stamped)]
+          if missing:
+              raise SystemExit("cache-bust missed required assets: " + ", ".join(missing))
+          path.write_text(new_html, encoding="utf-8")
+          print(f"Stamped {len(stamped)} local asset URL(s) with v={version}:")
+          for item in stamped:
+              print(f"  {item}")
+          PY
+          grep -E 'href="style\.css\?v=|src="game\.js\?v=' index.html
+
       - name: Configure SSH
         env:
           HOSTPOINT_SSH_HOST: ${{ secrets.HOSTPOINT_SSH_HOST }}
