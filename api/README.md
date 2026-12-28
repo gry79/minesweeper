@@ -26,6 +26,10 @@ Requests (curl, DevTools, signierte Secrets) bringen nichts.
 3. `api/data/` muss für den Webserver-Prozess beschreibbar sein
    (SQLite legt die DB beim ersten Request an).
 4. **Apache:** `.htaccess` in `api/data/` blockiert den DB-Download (mitgeliefert).
+   Die Root-`.htaccess` setzt für HTML/CSS/JS und weitere statische Dateien
+   No-Cache-Header (`Cache-Control`, `Pragma`, `Expires`, ohne ETag/Last-Modified),
+   damit Browser und Proxys möglichst keinen Client-Cache verwenden.
+   `api/data/.htaccess` und die PHP-Ausführung in `api/` bleiben davon unberührt.
    **nginx:** zusätzlich absichern, z. B.
    `location ~ ^/api/data/ { deny all; }`
 5. HTTPS empfehlen (damit Zugfolgen/Seeds nicht mitgelesen werden können).
@@ -44,7 +48,15 @@ Hostpoint:
 
 Die SQLite-Laufzeitdateien in `api/data/` (`leaderboard.sqlite`, `-wal`, `-shm`
 sowie weitere `*.sqlite*`, `*.db*`, `*.lock`) werden weder überschrieben noch
-gelöscht. `api/data/.htaccess` wird weiterhin mit deployed.
+gelöscht. `api/data/.htaccess` und die Root-`.htaccess` werden weiterhin mit
+deployed.
+
+Vor dem `rsync` stempelt der Deploy-Job lokale Asset-URLs in `index.html`
+(`style.css`, `game.js` und weitere lokale CSS/JS-/Manifest-/Icon-Dateien) mit
+`?v=<kurzer-Commit-SHA>`. So sieht insbesondere iOS Safari nach jedem Deploy
+neue URLs. `index.html` im Git bleibt unverändert; das Stempeln passiert nur
+im Arbeitsverzeichnis des Deploy-Jobs. Die Root-`.htaccess` ergänzt das mit
+No-Cache-Headern. Die JSON-API sendet dieselben No-Cache-Header.
 
 GitHub Secrets unter **Settings → Secrets and variables → Actions**:
 
@@ -79,6 +91,8 @@ funktioniert nur mit dem Hosting-Hauptaccount, nicht mit der Hostpoint ID.
 - Rate-Limit pro IP (Submits/Stunde + Mindestabstand), opportunistisches Pruning
 - `UNIQUE`-Hash je Replay (Duplikat-Sperre), Prepared Statements, Namens-Sanitizing
 - Same-Origin-CORS; Fremde-Origin nur über `LB_ALLOWED_ORIGINS`
+- JSON-Antworten mit `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`,
+  `Pragma: no-cache` und `Expires` in der Vergangenheit
 
 ## Bekannte Grenze
 

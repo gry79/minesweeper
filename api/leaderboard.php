@@ -47,11 +47,18 @@ function lb_now()
     return time();
 }
 
+function lb_no_cache_headers()
+{
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
+}
+
 function lb_json($payload, $code = 200)
 {
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
+    lb_no_cache_headers();
 
     $origin = isset($_SERVER['HTTP_ORIGIN']) ? $_SERVER['HTTP_ORIGIN'] : '';
     if ($origin !== '' && in_array($origin, LB_ALLOWED_ORIGINS, true)) {
@@ -129,6 +136,8 @@ function lb_sanitize_name($raw)
 
 $action = isset($_GET['action']) ? $_GET['action'] : '';
 $difficulty = isset($_GET['difficulty']) ? (string) $_GET['difficulty'] : '';
+
+lb_no_cache_headers();
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);

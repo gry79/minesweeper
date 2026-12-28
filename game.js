@@ -127,7 +127,7 @@
 
   async function fetchSeed() {
     try {
-      const res = await fetch(`${API_URL}?action=seed&difficulty=${encodeURIComponent(diff)}`);
+      const res = await fetch(`${API_URL}?action=seed&difficulty=${encodeURIComponent(diff)}`, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data && Number.isInteger(data.seed)) return data.seed;
     } catch {
@@ -507,7 +507,7 @@
 
   async function fetchTop(diffKey) {
     try {
-      const res = await fetch(`${API_URL}?action=top&difficulty=${encodeURIComponent(diffKey)}`);
+      const res = await fetch(`${API_URL}?action=top&difficulty=${encodeURIComponent(diffKey)}`, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data && data.boards) return data.boards[diffKey] || [];
     } catch {
@@ -518,7 +518,7 @@
 
   async function fetchAllTop() {
     try {
-      const res = await fetch(`${API_URL}?action=top`);
+      const res = await fetch(`${API_URL}?action=top`, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data && data.boards) return data.boards;
     } catch {
@@ -802,6 +802,7 @@
       try {
         const res = await fetch(`${API_URL}?action=submit`, {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             difficulty: diff,
